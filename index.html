@@ -49,7 +49,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const pad=n=>String(n).padStart(2,"0"),ym=d=>d.getFullYear()+"-"+pad(d.getMonth()+1);
 const NOW=new Date(),CUR=ym(NOW);
 const mlabel=m=>{const[y,mo]=m.split("-");return new Date(y,mo-1).toLocaleString("en",{month:"long",year:"numeric"})};
-const VERSION=11;
+const VERSION=12;
 let S={hp:null,open:{},allExp:false,newv:false,user:null,room:null,roomId:null,people:[],budgets:[],exp:[],rem:[],loans:[],reqs:[],pending:null,hostId:null,plan:[],pushOn:false,month:CUR,view:"home",sheet:null,pid:null,signup:false,join:new URLSearchParams(location.search).get("join")||""};
 const uname=()=>S.people.find(p=>p.id==S.user.id)?.name||S.user.user_metadata?.name||"Me";
 const others=()=>S.people.filter(p=>p.id!=S.user.id),MAX=6;
@@ -215,7 +215,11 @@ async function exportCsv(all){
 const money=n=>"AED "+(Math.round(n*100)/100).toLocaleString("en-US");
 // Net money between us: + means my friend owes me, - means I owe my friend (every entry is money one person handed to the other)
 const loanBal=pid=>S.loans.filter(l=>l.from_user==pid||l.to_user==pid).reduce((a,l)=>a+(l.from_user==S.user.id?1:-1)*Number(l.amount),0);
+// loans copied from AEKSION carry aek_ref: they are shown here and changed only there
+const aekLine=l=>/^(start|older):/.test(l.aek_ref||"");
+const aekWith=pid=>S.loans.some(l=>l.aek_ref&&l.created_by==S.user.id&&(l.from_user==pid||l.to_user==pid));
 function loanText(l){const me=S.user.id,mine=l.from_user==me,n=esc(mname(mine?l.to_user:l.from_user)),a=money(l.amount);
+ if(aekLine(l))return esc(l.note||"Balance change")+": "+(mine?`${n} owes you ${a}`:`you owe ${n} ${a}`)+(String(l.aek_ref).startsWith("older")?" more":"");
  return l.kind=="loan"?(mine?`You lent ${n} ${a}`:`${n} lent you ${a}`):(mine?`You paid ${n} back ${a}`:`${n} paid you back ${a}`)}
 function loanCard(){return`<div class="card"><b>Money between us</b>${others().map(p=>{
  const b=loanBal(p.id),n=esc(p.name),settled=Math.abs(b)<0.005,col=settled?"var(--ok)":b>0?"var(--ink)":"var(--warn)",
@@ -227,13 +231,14 @@ function sheetV(){
  if(t=="people"){const host=S.hostId==me,rq=host?S.reqs.filter(r=>r.room_id==S.roomId):[];
   h=`<h3>People (${S.people.length} of ${MAX})</h3>${rq.map(r=>`<div class="li"><span><b>${esc(r.name)}</b><br><span class="m">wants to join</span></span><span style="display:flex;gap:6px"><button class="ic" style="margin:0;font-size:14px" onclick="approve('${r.user_id}')">Approve</button><button class="ic" style="margin:0;font-size:14px" onclick="decline('${r.user_id}')">Decline</button></span></div>`).join("")}
   ${S.people.map(p=>`<div class="li" onclick="S.sheet=null;S.pid='${p.id}';S.view='p';render()"><span><b>${esc(p.name)}${p.id==me?" (you)":""}${p.id==S.hostId?" · host":""}</b><br><span class="m">Tap to see all months</span></span>${host&&p.id!=me?`<button class="x" style="font-size:14px" onclick="event.stopPropagation();removeMember('${p.id}')">Remove</button>`:""}</div>`).join("")}
-  ${host?`<p class="m">Room code: <b>${esc(S.room.code)}</b></p><button class="btn" onclick="share()">Share invite link</button><button class="lnk" onclick="resetCode()">Make a new room code</button>`:""}`}
+  ${host?`<p class="m">Room code: <b>${esc(S.room.code)}</b></p><button class="btn" onclick="share()">Share invite link</button><button class="lnk" onclick="resetCode()">Make a new room code</button><button class="lnk" onclick="aekOpen(false)">Connect AEKSION</button>`:""}`}
+ if(t=="aek")h=`<h3>Connect AEKSION</h3><p class="m">This code lets your AEKSION app copy your loans here. Paste it in AEKSION: Settings, Budget app. Do not share it.</p><input id="aekc" readonly value="${esc(S.sheet.code)}" onclick="this.select()"><button class="btn" onclick="aekCopy()">Copy code</button><button class="lnk" onclick="if(confirm('Make a new code? The old one stops working and AEKSION needs the new one.'))aekOpen(true)">Make a new code</button>`;
  if(t=="moneyrem"){const b=loanBal(S.sheet.to),a=b>0.005?" "+money(b):"";
   MP=[`Friendly reminder about the${a} you owe me 🙏`,`When can you pay me back the${a}?`,`Please send me back the${a} when you can, thank you!`];
   h=`<h3>Remind ${esc(mname(S.sheet.to))} to pay you back</h3>${MP.map((p,i)=>`<button class="opt" onclick="sendRem(MP[${i}],'money')">${esc(p)}</button>`).join("")}<textarea id="rmsg" rows="2" maxlength="200" placeholder="Or write your own…"></textarea><button class="btn" onclick="sendRem($('#rmsg').value,'money')">Send</button><p class="m">You can send one money reminder per hour to each person.</p>`}
  if(t=="loan"){const n=esc(mname(S.sheet.to));h=`<h3>Money between you and ${n}</h3><select id="lk"><option value="lend">I lent ${n} money</option><option value="theypay">${n} paid me back</option><option value="borrow">${n} lent me money</option><option value="ipay">I paid ${n} back</option></select>
-  <input id="lamt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Amount (AED)"><input id="lnote" maxlength="80" placeholder="Short note (optional)"><button class="btn" onclick="saveLoan()">Save</button><p class="m">${n} sees this too, nobody else does. Partial payments are fine, the balance updates by itself.</p>`}
- if(t=="loans")h=`<h3>History with ${esc(mname(S.sheet.to))}</h3>${S.loans.filter(l=>l.from_user==S.sheet.to||l.to_user==S.sheet.to).map(l=>`<div class="li"><span>${loanText(l)}<br><span class="m">${esc(l.note||"")}${l.note?" · ":""}${new Date(l.created_at).toLocaleDateString("en",{day:"numeric",month:"short"})}</span></span>${l.created_by==me?`<button class="x" onclick="delLoan('${l.id}')">🗑</button>`:""}</div>`).join("")||`<p class="m">Nothing yet.</p>`}`;
+  <input id="lamt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Amount (AED)"><input id="lnote" maxlength="80" placeholder="Short note (optional)"><button class="btn" onclick="saveLoan()">Save</button><p class="m">${n} sees this too, nobody else does. Partial payments are fine, the balance updates by itself.</p>${aekWith(S.sheet.to)?`<div class="warn">You copy loans with ${n} from AEKSION. Add it in AEKSION instead, so it does not count twice.</div>`:""}`}
+ if(t=="loans")h=`<h3>History with ${esc(mname(S.sheet.to))}</h3>${S.loans.filter(l=>l.from_user==S.sheet.to||l.to_user==S.sheet.to).map(l=>`<div class="li"><span>${loanText(l)}<br><span class="m">${l.aek_ref?`<b style="color:var(--ok)">From AEKSION</b> · `:""}${esc(aekLine(l)?"":l.note||"")}${l.note&&!aekLine(l)?" · ":""}${new Date(l.created_at).toLocaleDateString("en",{day:"numeric",month:"short"})}</span></span>${l.created_by==me&&!l.aek_ref?`<button class="x" onclick="delLoan('${l.id}')">🗑</button>`:""}</div>`).join("")||`<p class="m">Nothing yet.</p>`}`;
  if(t=="add")h=`<h3>Add expense</h3><input id="amt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="How much did you spend? (AED)">
   <select id="cat" onchange="$('#ftw').style.display=this.value=='Food'?'block':'none'">${CATS.map(c=>`<option ${c==S.sheet.cat?"selected":""}>${c}</option>`).join("")}</select>
   <div id="ftw" style="display:${S.sheet.cat=="Food"?"block":"none"}"><select id="ft">${foodOpts().map(f=>`<option ${f==S.sheet.food?"selected":""}>${esc(f)}</option>`).join("")}</select></div>
@@ -281,6 +286,10 @@ async function approve(uid){const{error}=await db.rpc("approve_join",{p_user:uid
 async function decline(uid){const{error}=await db.from("join_requests").delete().eq("user_id",uid);if(error)return flash(error.message);await load();render()}
 async function removeMember(uid){if(!confirm("Remove "+mname(uid)+" from the room? They will lose access to it."))return;const{error}=await db.rpc("remove_member",{p_user:uid});if(error)return flash(error.message);await load();render()}
 async function resetCode(){if(!confirm("Make a new room code? The old code and invite link will stop working."))return;const{error}=await db.rpc("reset_code");if(error)return flash(error.message);await load();render();flash("New code ready ✓");$(".toast").style.background="var(--ok)"}
+async function aekOpen(fresh){const{data,error}=await db.rpc("aek_code",{p_new:fresh});
+ if(error)return flash(/aek_code|schema cache/.test(error.message)?"Run the budget app script from AEKSION first":error.message);
+ S.sheet={t:"aek",code:data};render();if(fresh)flash("New code ready ✓",1)}
+async function aekCopy(){const i=$("#aekc");try{await navigator.clipboard.writeText(i.value);flash("Code copied ✓",1)}catch(e){i.focus();i.select();flash("Press and hold the code, then tap Copy",1)}}
 function savePlan(){
  const g=id=>$("#"+id).value.trim(),n=v=>v===""?null:Number(v),amount=Number(g("bud")),fb=n(g("fb"));
  if(!(amount>0&&amount<=1e7))return flash("Enter your monthly budget");
