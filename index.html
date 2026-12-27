@@ -17,7 +17,7 @@ input,select,textarea{width:100%;font:inherit;padding:13px;margin:6px 0;border:1
 .bar{position:relative;height:12px;background:#e7ecf3;border-radius:6px;margin:12px 0 6px}.bar i{display:block;height:100%;border-radius:6px}.bar u{position:absolute;top:-4px;width:3px;height:20px;background:var(--ink);border-radius:2px}
 .warn{background:#fff4e0;color:#8a5200;border-radius:10px;padding:9px 11px;margin-top:8px;font-size:14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.chips span{background:var(--bg);border-radius:20px;padding:5px 10px;font-size:13px}
-.top{display:flex;justify-content:space-between;align-items:center}.top select{width:auto;margin:0}.ic{position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;font-size:18px;padding:8px 11px;margin-left:6px}
+.top{display:flex;justify-content:space-between;align-items:center}.top select{width:auto;margin:0}.ic{position:relative;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:12px;font-size:18px;padding:8px 11px;margin-left:6px}
 .ic em{position:absolute;top:-6px;right:-6px;background:var(--bad);color:#fff;border-radius:10px;font:600 11px system-ui;padding:2px 6px}
 .ov{position:fixed;inset:0;background:rgba(20,33,61,.45);display:flex;align-items:flex-end;z-index:5}.sh{background:#fff;width:100%;max-width:480px;margin:0 auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));max-height:88vh;overflow:auto}
 .opt{display:block;width:100%;text-align:left;padding:14px;margin:8px 0;border:2px solid var(--line);border-radius:14px;background:#fff;font:inherit;color:var(--ink)}.opt b{display:block}.opt span{color:var(--mut);font-size:14px}.opt.rec{border-color:var(--ok);background:#e9f6f5}
@@ -49,7 +49,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const pad=n=>String(n).padStart(2,"0"),ym=d=>d.getFullYear()+"-"+pad(d.getMonth()+1);
 const NOW=new Date(),CUR=ym(NOW);
 const mlabel=m=>{const[y,mo]=m.split("-");return new Date(y,mo-1).toLocaleString("en",{month:"long",year:"numeric"})};
-const VERSION=13;
+const VERSION=14;
 let S={hp:null,open:{},allExp:false,newv:false,user:null,room:null,roomId:null,people:[],budgets:[],exp:[],rem:[],loans:[],lcur:[],curOk:false,reqs:[],pending:null,hostId:null,plan:[],pushOn:false,month:CUR,view:"home",sheet:null,pid:null,signup:false,join:new URLSearchParams(location.search).get("join")||""};
 const uname=()=>S.people.find(p=>p.id==S.user.id)?.name||S.user.user_metadata?.name||"Me";
 const others=()=>S.people.filter(p=>p.id!=S.user.id),MAX=6;
@@ -237,7 +237,7 @@ function loanCard(){return`<div class="card"><b>Money between us</b>${others().m
  const n=esc(p.name),bs=loanBals(p.id),amt=(l,k)=>joinAnd(l.map(x=>`<span style="white-space:nowrap">${money(Math.abs(x[1]),x[0])}</span>`)),
  plus=bs.filter(x=>x[1]>0),minus=bs.filter(x=>x[1]<0),row=(c,h)=>`<span style="display:block;color:${c};font-weight:600">${h}</span>`,
  t=bs.length?(plus.length?row("var(--ink)",`${n} owes you ${amt(plus)}`):"")+(minus.length?row("var(--warn)",`You owe ${n} ${amt(minus)}`):""):row("var(--ok)","All settled ✓");
- return`<div class="li"${bs.length>1?` style="display:block"`:""}><span><b>${n}</b>${t}</span><span style="display:flex;gap:6px;align-items:center${bs.length>1?";justify-content:flex-end;margin-top:8px":""}">${plus.length?`<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'moneyrem',to:'${p.id}'};render()">Remind</button>`:""}<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loan',to:'${p.id}'};render()">Add</button><button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loans',to:'${p.id}'};render()">History</button></span></div>`}).join("")}</div>`}
+ return`<div class="li" style="display:block"><span><b>${n}</b>${t}</span><span style="display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:8px">${plus.length?`<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'moneyrem',to:'${p.id}'};render()">Remind</button>`:""}<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loan',to:'${p.id}'};render()">Add</button><button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loans',to:'${p.id}'};render()">History</button></span></div>`}).join("")}</div>`}
 const foodOpts=()=>["Matbakh / cheap meal","Chicken","Fish",...Object.keys(planOf(stats(S.user.id,CUR).b)).filter(k=>k!="Chicken"&&k!="Fish"),"Restaurant","Snack / Drink","Other"];
 function sheetV(){
  const t=S.sheet?.t;if(!t)return"";let h="";const me=S.user.id;
