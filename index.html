@@ -49,15 +49,15 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const pad=n=>String(n).padStart(2,"0"),ym=d=>d.getFullYear()+"-"+pad(d.getMonth()+1);
 const NOW=new Date(),CUR=ym(NOW);
 const mlabel=m=>{const[y,mo]=m.split("-");return new Date(y,mo-1).toLocaleString("en",{month:"long",year:"numeric"})};
-const VERSION=12;
-let S={hp:null,open:{},allExp:false,newv:false,user:null,room:null,roomId:null,people:[],budgets:[],exp:[],rem:[],loans:[],reqs:[],pending:null,hostId:null,plan:[],pushOn:false,month:CUR,view:"home",sheet:null,pid:null,signup:false,join:new URLSearchParams(location.search).get("join")||""};
+const VERSION=13;
+let S={hp:null,open:{},allExp:false,newv:false,user:null,room:null,roomId:null,people:[],budgets:[],exp:[],rem:[],loans:[],lcur:[],curOk:false,reqs:[],pending:null,hostId:null,plan:[],pushOn:false,month:CUR,view:"home",sheet:null,pid:null,signup:false,join:new URLSearchParams(location.search).get("join")||""};
 const uname=()=>S.people.find(p=>p.id==S.user.id)?.name||S.user.user_metadata?.name||"Me";
 const others=()=>S.people.filter(p=>p.id!=S.user.id),MAX=6;
 function flash(m,ok){const t=document.createElement("div");t.className="toast";t.textContent=m;if(ok)t.style.background="var(--ok)";document.body.appendChild(t);setTimeout(()=>t.remove(),3500)}
 
 const CK="fi_cache";
-function saveCache(){try{localStorage.setItem(CK,JSON.stringify({u:S.user.id,room:S.room,hostId:S.hostId,roomId:S.roomId,people:S.people,budgets:S.budgets,exp:S.exp,rem:S.rem,loans:S.loans,reqs:S.reqs,pending:S.pending}))}catch(e){}}
-function useCache(){try{const c=JSON.parse(localStorage.getItem(CK)||"null");if(!c||!S.user||c.u!=S.user.id||!c.room)return false;Object.assign(S,{room:c.room,hostId:c.hostId,roomId:c.roomId,people:c.people||[],budgets:c.budgets||[],exp:c.exp||[],rem:c.rem||[],loans:c.loans||[],reqs:c.reqs||[],pending:c.pending||null});return true}catch(e){return false}}
+function saveCache(){try{localStorage.setItem(CK,JSON.stringify({u:S.user.id,room:S.room,hostId:S.hostId,roomId:S.roomId,people:S.people,budgets:S.budgets,exp:S.exp,rem:S.rem,loans:S.loans,lcur:S.lcur,curOk:S.curOk,reqs:S.reqs,pending:S.pending}))}catch(e){}}
+function useCache(){try{const c=JSON.parse(localStorage.getItem(CK)||"null");if(!c||!S.user||c.u!=S.user.id||!c.room)return false;Object.assign(S,{room:c.room,hostId:c.hostId,roomId:c.roomId,people:c.people||[],budgets:c.budgets||[],exp:c.exp||[],rem:c.rem||[],loans:c.loans||[],lcur:c.lcur||[],curOk:!!c.curOk,reqs:c.reqs||[],pending:c.pending||null});return true}catch(e){return false}}
 const prevM=()=>ym(new Date(NOW.getFullYear(),NOW.getMonth()-1,1));
 async function load(){
  try{
@@ -70,16 +70,19 @@ async function load(){
    db.from("budgets").select("*"),
    eq.order("spent_on",{ascending:false}).order("created_at",{ascending:false}),
    rq2.order("created_at",{ascending:false}),
-   db.from("loans").select("*").order("created_at",{ascending:false})]);
-  if(res.some(x=>x.error))return false;
-  const[rq,mem,rr,b,e,rm,lo]=res;
+   db.from("loans").select("*").order("created_at",{ascending:false}),
+   db.from("loans_cur").select("*").order("created_at",{ascending:false})]);
+  // loans_cur (other currencies) is one extra database step: without it the app works in AED only
+  const noCur=e=>!!e&&/loans_cur/.test(e.message||"");
+  if(res.some((x,i)=>x.error&&!(i==7&&noCur(x.error))))return false;
+  const[rq,mem,rr,b,e,rm,lo,lc]=res;
   S.reqs=rq.data||[];S.pending=S.reqs.find(x=>x.user_id==S.user.id)||null;
   const members=mem.data||[],mine=members.find(m=>m.user_id==S.user.id);
   if(!mine){S.room=null;S.people=[];try{localStorage.removeItem(CK)}catch(x){}return true}
   const r=(rr.data||[]).find(x=>x.id==mine.room_id)||(rr.data||[])[0];
   S.room=r;S.hostId=r.created_by;S.roomId=mine.room_id;S.people=members.filter(m=>m.room_id==mine.room_id).map(m=>({id:m.user_id,name:m.profiles?.name||"Friend"}));
   const ids=S.people.map(p=>p.id);
-  S.budgets=(b.data||[]).filter(x=>ids.includes(x.user_id));S.exp=(e.data||[]).filter(x=>ids.includes(x.user_id));S.rem=rm.data||[];S.loans=lo.data||[];
+  S.budgets=(b.data||[]).filter(x=>ids.includes(x.user_id));S.exp=(e.data||[]).filter(x=>ids.includes(x.user_id));S.rem=rm.data||[];S.loans=lo.data||[];S.lcur=lc.data||[];S.curOk=!lc.error;
   saveCache();return true;
  }catch(e){return false}
 }
@@ -212,19 +215,29 @@ async function exportCsv(all){
  try{const f=new File([blob],name,{type:"text/csv"});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:name});return}}catch(e){if(e&&e.name=="AbortError")return}
  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},1500);flash("Downloaded ✓",1);
 }
-const money=n=>"AED "+(Math.round(n*100)/100).toLocaleString("en-US");
+const CURS="AED PKR SAR USD EUR GBP INR QAR KWD BHD OMR TRY AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BIF BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB FJD FKP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KYD KZT LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PLN PYG RON RSD RUB RWF SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TTD TWD TZS UAH UGX UYU UZS VES VND VUV WST XAF XCD XOF XPF YER ZAR ZMW ZWG".split(" "),CUR_TOP=12;
+const money=(n,c)=>(c||"AED")+" "+(Math.round(n*100)/100).toLocaleString("en-US");
+let CNM=null;const cname=c=>{try{CNM=CNM||new Intl.DisplayNames(["en"],{type:"currency"});const n=CNM.of(c);return n&&n!=c?" · "+n:""}catch(e){return""}};
+const curOpts=sel=>{const o=c=>`<option value="${c}" ${c==sel?"selected":""}>${c}${esc(cname(c))}</option>`;return`<optgroup label="Common">${CURS.slice(0,CUR_TOP).map(o).join("")}</optgroup><optgroup label="All currencies">${CURS.slice(CUR_TOP).map(o).join("")}</optgroup>`};
+const lastCur=()=>{let c="AED";try{c=localStorage.getItem("fi_cur")||"AED"}catch(e){}return S.curOk&&CURS.includes(c)?c:"AED"};
+// AED lines and lines in every other currency, newest first. Balances are always per currency and never added together.
+const moneyLines=pid=>S.loans.concat(S.lcur).filter(l=>l.from_user==pid||l.to_user==pid).sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
 // Net money between us: + means my friend owes me, - means I owe my friend (every entry is money one person handed to the other)
-const loanBal=pid=>S.loans.filter(l=>l.from_user==pid||l.to_user==pid).reduce((a,l)=>a+(l.from_user==S.user.id?1:-1)*Number(l.amount),0);
+const loanBals=pid=>{const m={AED:0};moneyLines(pid).forEach(l=>{const c=l.currency||"AED";m[c]=(m[c]||0)+(l.from_user==S.user.id?1:-1)*Number(l.amount)});
+ return Object.entries(m).filter(x=>Math.abs(x[1])>=0.005).sort((a,b)=>(b[0]=="AED")-(a[0]=="AED")||(a[0]<b[0]?-1:1))};
+const joinAnd=l=>l.length<2?l.join(""):l.slice(0,-1).join(", ")+" and "+l[l.length-1];
+const owedTo=pid=>joinAnd(loanBals(pid).filter(x=>x[1]>0).map(x=>money(x[1],x[0])));
 // loans copied from AEKSION carry aek_ref: they are shown here and changed only there
 const aekLine=l=>/^(start|older):/.test(l.aek_ref||"");
-const aekWith=pid=>S.loans.some(l=>l.aek_ref&&l.created_by==S.user.id&&(l.from_user==pid||l.to_user==pid));
-function loanText(l){const me=S.user.id,mine=l.from_user==me,n=esc(mname(mine?l.to_user:l.from_user)),a=money(l.amount);
+const aekWith=pid=>S.loans.concat(S.lcur).some(l=>l.aek_ref&&l.created_by==S.user.id&&(l.from_user==pid||l.to_user==pid));
+function loanText(l){const me=S.user.id,mine=l.from_user==me,n=esc(mname(mine?l.to_user:l.from_user)),a=money(l.amount,l.currency);
  if(aekLine(l))return esc(l.note||"Balance change")+": "+(mine?`${n} owes you ${a}`:`you owe ${n} ${a}`)+(String(l.aek_ref).startsWith("older")?" more":"");
  return l.kind=="loan"?(mine?`You lent ${n} ${a}`:`${n} lent you ${a}`):(mine?`You paid ${n} back ${a}`:`${n} paid you back ${a}`)}
 function loanCard(){return`<div class="card"><b>Money between us</b>${others().map(p=>{
- const b=loanBal(p.id),n=esc(p.name),settled=Math.abs(b)<0.005,col=settled?"var(--ok)":b>0?"var(--ink)":"var(--warn)",
- t=settled?"All settled ✓":b>0?`${n} owes you ${money(b)}`:`You owe ${n} ${money(-b)}`;
- return`<div class="li"><span><b>${n}</b><br><span style="color:${col};font-weight:600">${t}</span></span><span style="display:flex;gap:6px">${b>0.005?`<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'moneyrem',to:'${p.id}'};render()">Remind</button>`:""}<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loan',to:'${p.id}'};render()">Add</button><button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loans',to:'${p.id}'};render()">History</button></span></div>`}).join("")}</div>`}
+ const n=esc(p.name),bs=loanBals(p.id),amt=(l,k)=>joinAnd(l.map(x=>`<span style="white-space:nowrap">${money(Math.abs(x[1]),x[0])}</span>`)),
+ plus=bs.filter(x=>x[1]>0),minus=bs.filter(x=>x[1]<0),row=(c,h)=>`<span style="display:block;color:${c};font-weight:600">${h}</span>`,
+ t=bs.length?(plus.length?row("var(--ink)",`${n} owes you ${amt(plus)}`):"")+(minus.length?row("var(--warn)",`You owe ${n} ${amt(minus)}`):""):row("var(--ok)","All settled ✓");
+ return`<div class="li"${bs.length>1?` style="display:block"`:""}><span><b>${n}</b>${t}</span><span style="display:flex;gap:6px;align-items:center${bs.length>1?";justify-content:flex-end;margin-top:8px":""}">${plus.length?`<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'moneyrem',to:'${p.id}'};render()">Remind</button>`:""}<button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loan',to:'${p.id}'};render()">Add</button><button class="ic" style="margin:0;font-size:14px" onclick="S.sheet={t:'loans',to:'${p.id}'};render()">History</button></span></div>`}).join("")}</div>`}
 const foodOpts=()=>["Matbakh / cheap meal","Chicken","Fish",...Object.keys(planOf(stats(S.user.id,CUR).b)).filter(k=>k!="Chicken"&&k!="Fish"),"Restaurant","Snack / Drink","Other"];
 function sheetV(){
  const t=S.sheet?.t;if(!t)return"";let h="";const me=S.user.id;
@@ -233,12 +246,12 @@ function sheetV(){
   ${S.people.map(p=>`<div class="li" onclick="S.sheet=null;S.pid='${p.id}';S.view='p';render()"><span><b>${esc(p.name)}${p.id==me?" (you)":""}${p.id==S.hostId?" · host":""}</b><br><span class="m">Tap to see all months</span></span>${host&&p.id!=me?`<button class="x" style="font-size:14px" onclick="event.stopPropagation();removeMember('${p.id}')">Remove</button>`:""}</div>`).join("")}
   ${host?`<p class="m">Room code: <b>${esc(S.room.code)}</b></p><button class="btn" onclick="share()">Share invite link</button><button class="lnk" onclick="resetCode()">Make a new room code</button><button class="lnk" onclick="aekOpen(false)">Connect AEKSION</button>`:""}`}
  if(t=="aek")h=`<h3>Connect AEKSION</h3><p class="m">This code lets your AEKSION app copy your loans here. Paste it in AEKSION: Settings, Budget app. Do not share it.</p><input id="aekc" readonly value="${esc(S.sheet.code)}" onclick="this.select()"><button class="btn" onclick="aekCopy()">Copy code</button><button class="lnk" onclick="if(confirm('Make a new code? The old one stops working and AEKSION needs the new one.'))aekOpen(true)">Make a new code</button>`;
- if(t=="moneyrem"){const b=loanBal(S.sheet.to),a=b>0.005?" "+money(b):"";
+ if(t=="moneyrem"){const o=owedTo(S.sheet.to),a=o?" "+o:"";
   MP=[`Friendly reminder about the${a} you owe me 🙏`,`When can you pay me back the${a}?`,`Please send me back the${a} when you can, thank you!`];
   h=`<h3>Remind ${esc(mname(S.sheet.to))} to pay you back</h3>${MP.map((p,i)=>`<button class="opt" onclick="sendRem(MP[${i}],'money')">${esc(p)}</button>`).join("")}<textarea id="rmsg" rows="2" maxlength="200" placeholder="Or write your own…"></textarea><button class="btn" onclick="sendRem($('#rmsg').value,'money')">Send</button><p class="m">You can send one money reminder per hour to each person.</p>`}
  if(t=="loan"){const n=esc(mname(S.sheet.to));h=`<h3>Money between you and ${n}</h3><select id="lk"><option value="lend">I lent ${n} money</option><option value="theypay">${n} paid me back</option><option value="borrow">${n} lent me money</option><option value="ipay">I paid ${n} back</option></select>
-  <input id="lamt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Amount (AED)"><input id="lnote" maxlength="80" placeholder="Short note (optional)"><button class="btn" onclick="saveLoan()">Save</button><p class="m">${n} sees this too, nobody else does. Partial payments are fine, the balance updates by itself.</p>${aekWith(S.sheet.to)?`<div class="warn">You copy loans with ${n} from AEKSION. Add it in AEKSION instead, so it does not count twice.</div>`:""}`}
- if(t=="loans")h=`<h3>History with ${esc(mname(S.sheet.to))}</h3>${S.loans.filter(l=>l.from_user==S.sheet.to||l.to_user==S.sheet.to).map(l=>`<div class="li"><span>${loanText(l)}<br><span class="m">${l.aek_ref?`<b style="color:var(--ok)">From AEKSION</b> · `:""}${esc(aekLine(l)?"":l.note||"")}${l.note&&!aekLine(l)?" · ":""}${new Date(l.created_at).toLocaleDateString("en",{day:"numeric",month:"short"})}</span></span>${l.created_by==me&&!l.aek_ref?`<button class="x" onclick="delLoan('${l.id}')">🗑</button>`:""}</div>`).join("")||`<p class="m">Nothing yet.</p>`}`;
+  ${S.curOk?`<select id="lcur" aria-label="Currency" onchange="$('#lamt').placeholder='Amount ('+this.value+')'">${curOpts(lastCur())}</select>`:""}<input id="lamt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Amount (${lastCur()})"><input id="lnote" maxlength="80" placeholder="Short note (optional)"><button class="btn" onclick="saveLoan()">Save</button><p class="m">${n} sees this too, nobody else does. Partial payments are fine, the balance updates by itself.${S.curOk?" Each currency has its own balance.":""}</p>${aekWith(S.sheet.to)?`<div class="warn">You copy loans with ${n} from AEKSION. Add it in AEKSION instead, so it does not count twice.</div>`:""}`}
+ if(t=="loans")h=`<h3>History with ${esc(mname(S.sheet.to))}</h3>${moneyLines(S.sheet.to).map(l=>`<div class="li"><span>${loanText(l)}<br><span class="m">${l.aek_ref?`<b style="color:var(--ok)">From AEKSION</b> · `:""}${esc(aekLine(l)?"":l.note||"")}${l.note&&!aekLine(l)?" · ":""}${new Date(l.created_at).toLocaleDateString("en",{day:"numeric",month:"short"})}</span></span>${l.created_by==me&&!l.aek_ref?`<button class="x" onclick="delLoan('${l.id}')">🗑</button>`:""}</div>`).join("")||`<p class="m">Nothing yet.</p>`}`;
  if(t=="add")h=`<h3>Add expense</h3><input id="amt" type="number" inputmode="decimal" min="0" step="0.01" placeholder="How much did you spend? (AED)">
   <select id="cat" onchange="$('#ftw').style.display=this.value=='Food'?'block':'none'">${CATS.map(c=>`<option ${c==S.sheet.cat?"selected":""}>${c}</option>`).join("")}</select>
   <div id="ftw" style="display:${S.sheet.cat=="Food"?"block":"none"}"><select id="ft">${foodOpts().map(f=>`<option ${f==S.sheet.food?"selected":""}>${esc(f)}</option>`).join("")}</select></div>
@@ -328,26 +341,30 @@ function del(id){
  db.from("expenses").delete().eq("id",id).then(({error})=>{PENDING--;
   if(error){S.exp.splice(i,0,old);render();return flash(error.message)}saveCache()});
 }
+const loanTab=c=>c&&c!="AED"?{t:"loans_cur",k:"lcur"}:{t:"loans",k:"loans"};
 function saveLoan(){
- const amount=parseFloat($("#lamt").value),k=$("#lk").value,me=S.user.id,o={id:S.sheet?.to};
+ const amount=parseFloat($("#lamt").value),k=$("#lk").value,me=S.user.id,o={id:S.sheet?.to},cur=$("#lcur")?.value||"AED",{t:tab,k:list}=loanTab(cur);
  if(!o.id)return flash("Pick a person first");
- if(!(amount>0&&amount<=1e6))return flash("Enter an amount above 0");
+ if(!(amount>0&&amount<=(cur=="AED"?1e6:1e9)))return flash("Enter an amount above 0");
  const m={lend:["loan",me,o.id],theypay:["repay",o.id,me],borrow:["loan",o.id,me],ipay:["repay",me,o.id]}[k];
  const row={room_id:S.roomId,created_by:me,kind:m[0],from_user:m[1],to_user:m[2],amount,note:$("#lnote").value.trim()||null};
+ if(cur!="AED")row.currency=cur;
+ try{localStorage.setItem("fi_cur",cur)}catch(e){}
  const tid="t"+Date.now(),tmp={...row,id:tid,created_at:new Date().toISOString()};
- S.loans.unshift(tmp);S.sheet=null;render();
+ S[list].unshift(tmp);S.sheet=null;render();
  PENDING++;
- db.from("loans").insert(row).select().single().then(({data,error})=>{PENDING--;
-  if(error){S.loans=S.loans.filter(x=>x.id!=tid);render();return flash(error.message)}
-  const i=S.loans.findIndex(x=>x.id==tid);if(i>=0)S.loans[i]=data;saveCache()});
+ db.from(tab).insert(row).select().single().then(({data,error})=>{PENDING--;
+  if(error){S[list]=S[list].filter(x=>x.id!=tid);render();return flash(error.message)}
+  const i=S[list].findIndex(x=>x.id==tid);if(i>=0)S[list][i]=data;saveCache()});
 }
 function delLoan(id){
  if(String(id).startsWith("t"))return flash("Still saving, try again in a moment");
  if(!confirm("Delete this entry?"))return;
- const i=S.loans.findIndex(x=>x.id==id),old=S.loans[i];if(i<0)return;S.loans.splice(i,1);render();
+ const {t:tab,k:list}=loanTab((S.lcur.find(x=>x.id==id)||{}).currency);
+ const i=S[list].findIndex(x=>x.id==id),old=S[list][i];if(i<0)return;S[list].splice(i,1);render();
  PENDING++;
- db.from("loans").delete().eq("id",id).then(({error})=>{PENDING--;
-  if(error){S.loans.splice(i,0,old);render();return flash(error.message)}saveCache()});
+ db.from(tab).delete().eq("id",id).then(({error})=>{PENDING--;
+  if(error){S[list].splice(i,0,old);render();return flash(error.message)}saveCache()});
 }
 function sendRem(msg,topic="spend"){
  msg=(msg||"").trim().slice(0,200);if(!msg)return flash("Write a message first");
